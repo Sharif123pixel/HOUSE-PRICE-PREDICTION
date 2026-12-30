@@ -1,0 +1,187 @@
+import subprocess, time, sys
+
+
+subprocess.run([sys.executable, "-m", "pip", "install", "streamlit", "scikit-learn", "pandas", "imbalanced-learn", "-q"], check=True)
+
+
+app_code = r'''
+import streamlit as st
+import pandas as pd
+import numpy as np
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import precision_score, recall_score, f1_score, confusion_matrix
+
+st.set_page_config(page_title="Credit Card Fraud Detection", page_icon="💳", layout="wide")
+
+st.markdown("""
+<style>
+    .stApp { background: linear-gradient(135deg, #0f2027 0%, #203a43 50%, #2c5364 100%); }
+    h1, h2, h3, p, label, .stMarkdown { color: #ffffff !important; }
+    .metric-card {
+        background: rgba(255,255,255,0.1);
+        border-radius: 12px;
+        padding: 1rem;
+        text-align: center;
+        border: 1px solid rgba(255,255,255,0.2);
+    }
+    .metric-card .value { font-size: 1.8rem; font-weight: 700; color: #00e676; }
+    .fraud-box {
+        background: linear-gradient(135deg, #ff416c 0%, #ff4b2b 100%);
+        padding: 1.5rem; border-radius: 14px; text-align: center; color: white;
+    }
+    .legit-box {
+        background: linear-gradient(135deg, #00b09b 0%, #96c93d 100%);
+        padding: 1.5rem; border-radius: 14px; text-align: center; color: white;
+    }
+    .stButton>button {
+        background: #00e676; color: #0f2027; font-weight: 700;
+        border-radius: 8px; padding: 0.6rem 2rem; border: none;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+st.title("💳 Credit Card Fraud Detection")
+st.write("Demo trained on synthetic transaction data. Adjust features and click **Check Transaction**.")
+
+@st.cache_data
+def train_model():
+    np.random.seed(42)
+    n_legit = 4000
+    n_fraud = 120  # ~3% fraud rate
+
+    # Legit transactions: normal behavior
+    legit = pd.DataFrame({
+        "amount":      np.random.normal(80, 40, n_legit).clip(1, 1000),
+        "hour":        np.random.randint(0, 24, n_legit),
+        "num_txn_24h": np.random.poisson(2, n_legit),
+        "distance_km": np.random.exponential(5, n_legit),
+        "online":      np.random.binomial(1, 0.3, n_legit),
+        "foreign":     np.random.binomial(1, 0.02, n_legit),
+    })
+    legit["fraud"] = 0
+
+    # Fraud transactions: unusual patterns
+    fraud = pd.DataFrame({
+        "amount":      np.random.normal(800, 300, n_fraud).clip(100, 5000),
+        "hour":        np.random.choice([0,1,2,3,4,23], n_fraud),
+        "num_txn_24h": np.random.poisson(8, n_fraud),
+        "distance_km": np.random.exponential(80, n_fraud),
+        "online":      np.random.binomial(1, 0.9, n_fraud),
+        "foreign":     np.random.binomial(1, 0.4, n_fraud),
+    })
+    fraud["fraud"] = 1
+
+    df = pd.concat([legit, fraud], ignore_index=True).sample(frac=1, random_state=42).reset_index(drop=True)
+    X = df.drop("fraud", axis=1)
+    y = df["fraud"]
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.25, random_state=42, stratify=y
+    )
+    model = RandomForestClassifier(
+        n_estimators=150, random_state=42, class_weight="balanced"
+    )
+    model.fit(X_train, y_train)
+
+    y_pred = model.predict(X_test)
+    metrics = {
+        "precision": precision_score(y_test, y_pred, zero_division=0),
+        "recall":    recall_score(y_test, y_pred, zero_division=0),
+        "f1":        f1_score(y_test, y_pred, zero_division=0),
+        "cm":        confusion_matrix(y_test, y_pred),
+    }
+    return model, metrics, df
+
+model, metrics, df = train_model()
+
+# ---- Metrics row ----
+c1, c2, c3 = st.columns(3)
+c1.markdown(f'<div class="metric-card"><div>Precision</div><div class="value">{metrics["precision"]:.2%}</div></div>', unsafe_allow_html=True)
+c2.markdown(f'<div class="metric-card"><div>Recall</div><div class="value">{metrics["recall"]:.2%}</div></div>', unsafe_allow_html=True)
+c3.markdown(f'<div class="metric-card"><div>F1 Score</div><div class="value">{metrics["f1"]:.2%}</div></div>', unsafe_allow_html=True)
+
+st.markdown("---")
+st.subheader("🔍 Check a Transaction")
+
+col1, col2, col3 = st.columns(3)
+with col1:
+    amount = st.number_input("Amount ($)", min_value=1.0, max_value=10000.0, value=120.0, step=10.0)
+    hour = st.slider("Hour of Day (0-23)", 0, 23, 14)
+with col2:
+    num_txn = st.number_input("Transactions in Last 24h", min_value=0, max_value=50, value=2)
+    distance = st.slider("Distance from Home (km)", 0.0, 500.0, 8.0, 1.0)
+with col3:
+    online = st.selectbox("Online Transaction?", [0, 1], format_func=lambda x: "Yes" if x else "No")
+    foreign = st.selectbox("Foreign Transaction?", [0, 1], format_func=lambda x: "Yes" if x else "No")
+
+if st.button("Check Transaction"):
+    features = np.array([[amount, hour, num_txn, distance, online, foreign]])
+    pred = model.predict(features)[0]
+    proba = model.predict_proba(features)[0][1]
+
+    if pred == 1:
+        st.markdown(f"""
+        <div class="fraud-box">
+            <h2>⚠️ FLAGGED AS FRAUD</h2>
+            <p style="font-size:1.3rem;">Fraud probability: <b>{proba:.1%}</b></p>
+        </div>
+        """, unsafe_allow_html=True)
+    else:
+        st.markdown(f"""
+        <div class="legit-box">
+            <h2>✅ LEGITIMATE TRANSACTION</h2>
+            <p style="font-size:1.3rem;">Fraud probability: <b>{proba:.1%}</b></p>
+        </div>
+        """, unsafe_allow_html=True)
+
+st.markdown("---")
+st.subheader("📊 Dataset Overview")
+st.write(f"Total samples: **{len(df)}** | Fraud cases: **{df['fraud'].sum()}** ({df['fraud'].mean():.1%})")
+
+with st.expander("View sample data"):
+    st.dataframe(df.head(20))
+
+st.caption("⚠️ Demo uses synthetic data. For real use, train on the Kaggle Credit Card Fraud dataset (PCA features V1-V28 + Amount).")
+'''
+
+with open("/content/app.py", "w") as f:
+    f.write(app_code)
+print("✅ app.py written")
+
+
+subprocess.run(["pkill", "-f", "streamlit"], capture_output=True)
+time.sleep(1)
+
+
+log = open("/content/streamlit.log", "w")
+subprocess.Popen(
+    [sys.executable, "-m", "streamlit", "run", "/content/app.py",
+     "--server.port", "8501",
+     "--server.headless", "true",
+     "--server.enableCORS", "false",
+     "--server.enableXsrfProtection", "false"],
+    stdout=log, stderr=subprocess.STDOUT
+)
+
+
+print("⏳ Starting Streamlit server...")
+ready = False
+for _ in range(30):
+    time.sleep(1)
+    try:
+        import urllib.request
+        urllib.request.urlopen("http://127.0.0.1:8501/_stcore/health", timeout=1)
+        ready = True
+        break
+    except Exception:
+        pass
+
+if not ready:
+    print("❌ Streamlit did not start. Log:")
+    print(open("/content/streamlit.log").read()[-2000:])
+else:
+    print("✅ Streamlit is running on port 8501")
+    from google.colab import output
+    output.serve_kernel_port_as_iframe(8501, height=900)
+    print("⬆️ The app is displayed above. Scroll up if you don't see it.")
