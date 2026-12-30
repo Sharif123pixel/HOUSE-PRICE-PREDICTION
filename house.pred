@@ -1,0 +1,117 @@
+import subprocess, time, os, sys
+
+
+subprocess.run([sys.executable, "-m", "pip", "install", "streamlit", "-q"], check=True)
+
+
+app_code = r'''
+import streamlit as st
+import pandas as pd
+import numpy as np
+from sklearn.ensemble import RandomForestRegressor
+
+st.set_page_config(page_title="House Price Predictor", page_icon="🏠", layout="centered")
+
+st.markdown("""
+<style>
+    .stApp { background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%); }
+    .price-box {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        padding: 1.5rem;
+        border-radius: 14px;
+        color: white;
+        text-align: center;
+        margin-top: 1rem;
+    }
+    .price-box .amount { font-size: 2.2rem; font-weight: 700; }
+</style>
+""", unsafe_allow_html=True)
+
+st.title(" House Price Prediction")
+st.write("Enter property details below and click **Predict Price**.")
+
+@st.cache_data
+def train_model():
+    np.random.seed(42)
+    n = 1000
+    df = pd.DataFrame({
+        "area": np.random.randint(500, 5000, n),
+        "bedrooms": np.random.randint(1, 7, n),
+        "bathrooms": np.random.randint(1, 5, n),
+        "age": np.random.randint(0, 50, n),
+    })
+    df["price"] = (
+        df["area"] * 150
+        + df["bedrooms"] * 15000
+        + df["bathrooms"] * 20000
+        - df["age"] * 2000
+        + np.random.normal(0, 30000, n)
+    ).clip(lower=50000)
+    X = df[["area", "bedrooms", "bathrooms", "age"]]
+    y = df["price"]
+    model = RandomForestRegressor(n_estimators=100, random_state=42)
+    model.fit(X, y)
+    return model
+
+model = train_model()
+
+col1, col2 = st.columns(2)
+with col1:
+    area = st.number_input("Area (sq ft)", min_value=300, max_value=10000, value=1500, step=100)
+    bedrooms = st.number_input("Bedrooms", min_value=1, max_value=10, value=3)
+with col2:
+    bathrooms = st.number_input("Bathrooms", min_value=1, max_value=10, value=2)
+    age = st.number_input("Property Age (years)", min_value=0, max_value=100, value=5)
+
+if st.button("Predict Price", use_container_width=True):
+    pred = model.predict([[area, bedrooms, bathrooms, age]])[0]
+    st.markdown(f"""
+    <div class="price-box">
+        <div>Estimated Price</div>
+        <div class="amount">${pred:,.0f}</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+st.caption("Demo uses synthetic data. Replace with real CSV for actual predictions.")
+'''
+
+with open("/content/app.py", "w") as f:
+    f.write(app_code)
+print(" app.py written")
+
+
+subprocess.run(["pkill", "-f", "streamlit"], capture_output=True)
+time.sleep(1)
+
+log = open("/content/streamlit.log", "w")
+proc = subprocess.Popen(
+    [sys.executable, "-m", "streamlit", "run", "/content/app.py",
+     "--server.port", "8501",
+     "--server.headless", "true",
+     "--server.enableCORS", "false",
+     "--server.enableXsrfProtection", "false"],
+    stdout=log, stderr=subprocess.STDOUT
+)
+
+
+print("⏳ Starting Streamlit server...")
+ready = False
+for i in range(30):
+    time.sleep(1)
+    try:
+        import urllib.request
+        urllib.request.urlopen("http://127.0.0.1:8501/_stcore/health", timeout=1)
+        ready = True
+        break
+    except Exception:
+        pass
+
+if not ready:
+    print(" Streamlit did not start. Log:")
+    print(open("/content/streamlit.log").read()[-2000:])
+else:
+    print(" Streamlit is running on port 8501")
+    
+    from google.colab import output
+    output.serve_kernel_port_as_iframe(8501, height=800)
+    print(" The app is displayed above. Scroll up if you don't see it.")
