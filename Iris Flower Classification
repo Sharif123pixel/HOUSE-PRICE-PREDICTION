@@ -1,0 +1,119 @@
+import subprocess, time, sys
+
+subprocess.run([sys.executable, "-m", "pip", "install", "streamlit", "scikit-learn", "pandas", "-q"], check=True)
+
+
+app_code = r'''
+import streamlit as st
+import pandas as pd
+import numpy as np
+from sklearn.datasets import load_iris
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import train_test_split
+
+st.set_page_config(page_title="Iris Flower Classifier", page_icon="🌸", layout="centered")
+
+st.markdown("""
+<style>
+    .stApp { background: linear-gradient(135deg, #fdfbfb 0%, #ebedee 100%); }
+    .result-box {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        padding: 1.5rem;
+        border-radius: 14px;
+        color: white;
+        text-align: center;
+        margin-top: 1rem;
+    }
+    .result-box .species { font-size: 2rem; font-weight: 700; }
+    .result-box .prob { font-size: 1rem; opacity: 0.9; }
+</style>
+""", unsafe_allow_html=True)
+
+st.title("🌸 Iris Flower Classification")
+st.write("Adjust the flower measurements below and click **Classify**.")
+
+@st.cache_data
+def train_model():
+    iris = load_iris()
+    X = pd.DataFrame(iris.data, columns=iris.feature_names)
+    y = iris.target
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, random_state=42, stratify=y
+    )
+    model = RandomForestClassifier(n_estimators=100, random_state=42)
+    model.fit(X_train, y_train)
+    acc = model.score(X_test, y_test)
+    return model, iris.target_names, acc
+
+model, target_names, acc = train_model()
+
+col1, col2 = st.columns(2)
+with col1:
+    sepal_length = st.slider("Sepal Length (cm)", 4.0, 8.0, 5.8, 0.1)
+    sepal_width  = st.slider("Sepal Width (cm)",  2.0, 4.5, 3.0, 0.1)
+with col2:
+    petal_length = st.slider("Petal Length (cm)", 1.0, 7.0, 4.3, 0.1)
+    petal_width  = st.slider("Petal Width (cm)",  0.1, 2.5, 1.3, 0.1)
+
+if st.button("Classify", use_container_width=True):
+    features = np.array([[sepal_length, sepal_width, petal_length, petal_width]])
+    pred = model.predict(features)[0]
+    proba = model.predict_proba(features)[0]
+    species = target_names[pred]
+    confidence = proba[pred] * 100
+
+    emoji = {"setosa": "🌼", "versicolor": "🌺", "virginica": "🌷"}.get(species, "🌸")
+    st.markdown(f"""
+    <div class="result-box">
+        <div>Predicted Species</div>
+        <div class="species">{emoji} {species.title()}</div>
+        <div class="prob">Confidence: {confidence:.1f}%</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.write("**Class probabilities:**")
+    st.bar_chart(pd.DataFrame({
+        "Probability": proba
+    }, index=[n.title() for n in target_names]))
+
+st.caption(f"Model accuracy on test set: {acc:.2%}")
+'''
+
+with open("/content/app.py", "w") as f:
+    f.write(app_code)
+print("✅ app.py written")
+
+subprocess.run(["pkill", "-f", "streamlit"], capture_output=True)
+time.sleep(1)
+
+# 4) Start Streamlit
+log = open("/content/streamlit.log", "w")
+subprocess.Popen(
+    [sys.executable, "-m", "streamlit", "run", "/content/app.py",
+     "--server.port", "8501",
+     "--server.headless", "true",
+     "--server.enableCORS", "false",
+     "--server.enableXsrfProtection", "false"],
+    stdout=log, stderr=subprocess.STDOUT
+)
+
+print("⏳ Starting Streamlit server...")
+ready = False
+for _ in range(30):
+    time.sleep(1)
+    try:
+        import urllib.request
+        urllib.request.urlopen("http://127.0.0.1:8501/_stcore/health", timeout=1)
+        ready = True
+        break
+    except Exception:
+        pass
+
+if not ready:
+    print("❌ Streamlit did not start. Log:")
+    print(open("/content/streamlit.log").read()[-2000:])
+else:
+    print("✅ Streamlit is running on port 8501")
+    from google.colab import output
+    output.serve_kernel_port_as_iframe(8501, height=800)
+    print("⬆️ The app is displayed above. Scroll up if you don't see it.")
